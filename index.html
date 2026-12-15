@@ -1,0 +1,481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bosch's Interval Timer</title>
+<meta name="theme-color" content="#111111">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="application-name" content="Bosch's Interval Timer">
+<style>
+  :root { --red: #dc2626; --blue: #2563eb; --ink: #111; --line: #e5e5e5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; color: var(--ink); background: #fff; }
+
+  /* Tabs */
+  nav { display: flex; border-bottom: 1px solid var(--line); position: sticky; top: 0; background: #fff; z-index: 5; }
+  nav button { flex: 1; padding: 14px; border: none; background: none; font-size: 1rem; color: #888; border-bottom: 3px solid transparent; }
+  nav button.active { color: var(--ink); border-bottom-color: var(--ink); }
+  main { max-width: 520px; margin: 0 auto; padding: 20px; }
+  .tab { display: none; }
+  .tab.active { display: block; }
+  h2 { font-size: 1.2rem; margin: 0 0 14px; }
+
+  /* Forms */
+  label { display: block; font-size: .9rem; color: #666; margin-top: 12px; }
+  input { width: 100%; padding: 10px; font-size: 1rem; border: 1px solid #ccc; border-radius: 8px; margin-top: 4px; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .grid3 label { margin-top: 0; font-size: .8rem; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button.primary { background: var(--ink); color: #fff; border: none; border-radius: 10px; padding: 12px 18px; font-size: 1rem; margin-top: 14px; cursor: pointer; }
+  button.ghost { background: #fff; color: var(--ink); border: 1px solid #ccc; border-radius: 10px; padding: 8px 14px; font-size: .9rem; cursor: pointer; }
+  button.danger { color: var(--red); border-color: var(--red); }
+  .block { border: 1px solid var(--line); border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+  .card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .card .meta { color: #666; font-size: .9rem; margin: 4px 0 10px; }
+  .muted { color: #888; }
+
+  /* Quick tab: vertical steppers (- value +) */
+  .stepper-row { display: flex; justify-content: space-between; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--line); }
+  .stepper-label { font-size: 1.1rem; }
+  .stepper { display: flex; align-items: center; }
+  .stepper button.step { width: 56px; height: 56px; border-radius: 50%; border: 1px solid #ccc; background: #fff; color: var(--ink); font-size: 1.6rem; cursor: pointer; }
+  .stepper input { width: 96px; margin: 0 10px; padding: 8px 4px; text-align: center; font-size: 1.5rem; font-weight: 600; }
+
+  /* Calendar: grid lines drawn with the gaps between cells */
+  .cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+  .cal > * { background: #fff; text-align: center; }
+  .cal .dow { font-size: .75rem; color: #888; padding: 8px 0; background: #fafafa; }
+  .cal button { border: none; padding: 6px 0 4px; min-height: 54px; font-size: .95rem; cursor: pointer; color: var(--ink); display: flex; flex-direction: column; align-items: center; justify-content: flex-start; }
+  .cal button .fire { font-size: .9rem; line-height: 1; margin-top: 4px; }
+  .cal button.sel { background: var(--ink); color: #fff; }
+  .cal button.blank { visibility: hidden; }
+
+  /* Full-screen runner: gray to get ready, red while working, blue while resting */
+  #runner { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; color: #fff; text-align: center; background: #111; transition: background .3s; }
+  #runner.show { display: flex; }
+  #runner.prep { background: #374151; }
+  #runner.work { background: var(--red); }
+  #runner.rest { background: var(--blue); }
+  #runPhase { font-size: 1.6rem; font-weight: 600; }
+  #runTime { font-size: 7rem; font-variant-numeric: tabular-nums; margin: 8px 0; }
+  #runInfo { opacity: .85; margin-bottom: 30px; }
+  #runner button { background: #fff; color: #111; border: none; border-radius: 12px; padding: 14px 26px; font-size: 1.1rem; margin: 6px; }
+</style>
+</head>
+<body>
+
+<nav>
+  <button data-tab="quick" class="active">Quick</button>
+  <button data-tab="workouts">Workouts</button>
+  <button data-tab="log">Log</button>
+</nav>
+
+<main>
+  <!-- TAB 1: quick single interval -->
+  <section id="quick" class="tab active">
+    <h2>Quick workout</h2>
+
+    <div class="stepper-row">
+      <span class="stepper-label">Sets</span>
+      <div class="stepper">
+        <button class="step" data-target="qSets" data-delta="-1">−</button>
+        <input id="qSets" type="number" min="1" value="5" inputmode="numeric">
+        <button class="step" data-target="qSets" data-delta="1">+</button>
+      </div>
+    </div>
+
+    <div class="stepper-row">
+      <span class="stepper-label">Work (sec)</span>
+      <div class="stepper">
+        <button class="step" data-target="qWork" data-delta="-5">−</button>
+        <input id="qWork" type="number" min="5" step="5" value="30" inputmode="numeric">
+        <button class="step" data-target="qWork" data-delta="5">+</button>
+      </div>
+    </div>
+
+    <div class="stepper-row">
+      <span class="stepper-label">Rest (sec)</span>
+      <div class="stepper">
+        <button class="step" data-target="qRest" data-delta="-5">−</button>
+        <input id="qRest" type="number" min="0" step="5" value="10" inputmode="numeric">
+        <button class="step" data-target="qRest" data-delta="5">+</button>
+      </div>
+    </div>
+
+    <button class="primary" id="qStart" style="width:100%; padding:16px;">Start</button>
+  </section>
+
+  <!-- TAB 2: build multi-interval workouts -->
+  <section id="workouts" class="tab">
+    <h2>Build a workout</h2>
+    <label for="wName">Workout name</label>
+    <input id="wName" placeholder="e.g. Leg day">
+    <div id="blocks"></div>
+    <div class="row">
+      <button class="ghost" id="addBlock">+ Add interval</button>
+      <button class="primary" id="saveWorkout" style="margin-top:0">Save workout</button>
+    </div>
+    <h2 style="margin-top:28px">Saved workouts</h2>
+    <div id="savedList"></div>
+  </section>
+
+  <!-- TAB 3: calendar on top, log below -->
+  <section id="log" class="tab">
+    <div class="cal-head">
+      <button class="ghost" id="prevMonth">&larr;</button>
+      <strong id="monthTitle"></strong>
+      <button class="ghost" id="nextMonth">&rarr;</button>
+    </div>
+    <div class="cal" id="cal"></div>
+    <h2 style="margin-top:24px" id="logTitle">All workouts</h2>
+    <div id="logList"></div>
+  </section>
+</main>
+
+<!-- Full-screen timer shown while a workout runs -->
+<div id="runner">
+  <div id="runPhase"></div>
+  <div id="runTime">00:00</div>
+  <div id="runInfo"></div>
+  <div>
+    <button id="runPause">Pause</button>
+    <button id="runStop">Stop</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+const PREP_SEC = 10;   // "get ready" countdown before every workout
+
+// ---------- Storage ----------
+const KEY_W = 'it_workouts';
+const KEY_L = 'it_log';
+let workouts = JSON.parse(localStorage.getItem(KEY_W) || '[]');
+let logEntries = JSON.parse(localStorage.getItem(KEY_L) || '[]');
+function saveWorkouts() { localStorage.setItem(KEY_W, JSON.stringify(workouts)); }
+function saveLog() { localStorage.setItem(KEY_L, JSON.stringify(logEntries)); }
+
+// ---------- Helpers ----------
+function fmt(sec) {
+  const m = String(Math.floor(sec / 60)).padStart(2, '0');
+  const s = String(sec % 60).padStart(2, '0');
+  return m + ':' + s;
+}
+function dayKey(d) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
+
+// Sound: a short tone. Vibration is optional (ticks skip it so they stay quiet).
+let audioCtx = null;
+function beep(freq, ms, vibrate = true) {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+  const osc = audioCtx.createOscillator();
+  osc.frequency.value = freq;
+  osc.connect(audioCtx.destination);
+  osc.start();
+  osc.stop(audioCtx.currentTime + ms / 1000);
+  if (vibrate && navigator.vibrate) navigator.vibrate(ms);
+}
+
+// Turn a list of intervals into a flat list of work/rest steps
+// blocks = [{ name, sets, work, rest }, ...]
+function buildPhases(blocks) {
+  const phases = [];
+  blocks.forEach(b => {
+    for (let s = 1; s <= b.sets; s++) {
+      phases.push({ type: 'work', name: 'Work', label: b.name, sec: b.work, set: s, of: b.sets });
+      if (b.rest > 0 && s < b.sets) {
+        phases.push({ type: 'rest', name: 'Rest', label: b.name, sec: b.rest, set: s, of: b.sets });
+      }
+    }
+  });
+  return phases;
+}
+
+// ---------- Tabs ----------
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b === btn));
+    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.id === btn.dataset.tab));
+    if (btn.dataset.tab === 'log') renderLog();
+    if (btn.dataset.tab === 'workouts') renderSaved();
+  });
+});
+
+// ---------- Runner (shared by all tabs, so it keeps going if you switch tabs) ----------
+let run = null; // { name, phases, idx, left, timerId, exercises, totalSec, startedAt }
+
+function startRun(name, blocks) {
+  const work = buildPhases(blocks);
+  if (!work.length) return;
+  const phases = [{ type: 'prep', name: 'Get ready', label: name, sec: PREP_SEC, set: 0, of: 0 }, ...work];
+  run = {
+    name, phases, idx: 0, left: 0, timerId: null,
+    exercises: work.filter(p => p.type === 'work').length,     // prep time is not counted
+    totalSec: work.reduce((sum, p) => sum + p.sec, 0),
+    startedAt: new Date()
+  };
+  loadPhase();
+  resume();
+}
+
+function loadPhase() {
+  const p = run.phases[run.idx];
+  run.left = p.sec;
+  $('runner').className = 'show ' + p.type;   // CSS sets the color
+  $('runPhase').textContent = p.type === 'prep' ? 'Get ready' : p.name;
+  $('runInfo').textContent = p.type === 'prep'
+    ? run.name
+    : run.name + ' · ' + p.label + ' · set ' + p.set + ' of ' + p.of;
+  $('runTime').textContent = fmt(run.left);
+  const freq = p.type === 'work' ? 880 : p.type === 'rest' ? 440 : 660;
+  beep(freq, 300);
+}
+
+function tick() {
+  run.left--;
+  if (run.left === 5) beep(1400, 40, false);   // quiet tick: 5 seconds left in this step
+  if (run.left <= 0) {
+    run.idx++;
+    if (run.idx >= run.phases.length) {
+      finishRun();
+    } else {
+      loadPhase();
+    }
+  } else {
+    $('runTime').textContent = fmt(run.left);
+  }
+}
+
+function resume() {
+  if (!run || run.timerId) return;
+  run.timerId = setInterval(tick, 1000);
+  $('runPause').textContent = 'Pause';
+}
+
+function pauseRun() {
+  if (!run) return;
+  clearInterval(run.timerId);
+  run.timerId = null;
+  $('runPause').textContent = 'Resume';
+}
+
+function finishRun() {
+  pauseRun();
+  logEntries.push({
+    date: run.startedAt.toISOString(),
+    name: run.name,
+    exercises: run.exercises,
+    totalSec: run.totalSec
+  });
+  saveLog();
+  beep(1000, 600);
+  $('runner').className = 'show';
+  $('runPhase').textContent = 'Done!';
+  $('runTime').textContent = '00:00';
+  $('runInfo').textContent = run.name + ' saved to your log';
+  $('runPause').style.display = 'none';
+  $('runStop').textContent = 'Close';
+}
+
+// Stop or close the runner. Stopping early does not log the workout.
+function closeRunner() {
+  if (run) clearInterval(run.timerId);
+  run = null;
+  $('runner').className = '';
+  $('runPause').style.display = '';
+  $('runStop').textContent = 'Stop';
+}
+
+$('runPause').onclick = () => { if (run && run.timerId) pauseRun(); else resume(); };
+$('runStop').onclick = closeRunner;
+
+// ---------- Tab 1: quick workout with +/- steppers ----------
+// Each + / − button changes its input by the amount in data-delta.
+// The input's min attribute stops it going too low.
+document.querySelectorAll('.step').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const input = $(btn.dataset.target);
+    const min = parseInt(input.min) || 0;
+    const current = parseInt(input.value) || 0;
+    input.value = Math.max(min, current + parseInt(btn.dataset.delta));
+  });
+});
+
+$('qStart').onclick = () => {
+  const sets = Math.max(1, parseInt($('qSets').value) || 1);
+  const work = Math.max(5, parseInt($('qWork').value) || 5);
+  const rest = Math.max(0, parseInt($('qRest').value) || 0);
+  startRun('Quick workout', [{ name: 'Quick workout', sets, work, rest }]);
+};
+
+// ---------- Tab 2: build workouts ----------
+function blockRow(b = { name: '', sets: 3, work: 30, rest: 10 }) {
+  const div = document.createElement('div');
+  div.className = 'block';
+  div.innerHTML = `
+    <label>Interval name</label>
+    <input class="bName" placeholder="e.g. Squats">
+    <div class="grid3" style="margin-top:8px">
+      <div><label>Sets</label><input class="bSets" type="number" min="1"></div>
+      <div><label>Work (sec)</label><input class="bWork" type="number" min="1"></div>
+      <div><label>Rest (sec)</label><input class="bRest" type="number" min="0"></div>
+    </div>
+    <button class="ghost danger" style="margin-top:10px">Remove</button>`;
+  div.querySelector('.bName').value = b.name;
+  div.querySelector('.bSets').value = b.sets;
+  div.querySelector('.bWork').value = b.work;
+  div.querySelector('.bRest').value = b.rest;
+  div.querySelector('button').onclick = () => div.remove();
+  $('blocks').appendChild(div);
+}
+
+function readBlocks() {
+  return [...document.querySelectorAll('#blocks .block')].map(div => ({
+    name: div.querySelector('.bName').value.trim() || 'Interval',
+    sets: Math.max(1, parseInt(div.querySelector('.bSets').value) || 1),
+    work: Math.max(1, parseInt(div.querySelector('.bWork').value) || 1),
+    rest: Math.max(0, parseInt(div.querySelector('.bRest').value) || 0)
+  }));
+}
+
+$('addBlock').onclick = () => blockRow();
+
+$('saveWorkout').onclick = () => {
+  const blocks = readBlocks();
+  if (!blocks.length) { alert('Add at least one interval first.'); return; }
+  workouts.push({ id: Date.now(), name: $('wName').value.trim() || 'Untitled workout', blocks });
+  saveWorkouts();
+  $('wName').value = '';
+  $('blocks').innerHTML = '';
+  blockRow();
+  renderSaved();
+};
+
+function renderSaved() {
+  const list = $('savedList');
+  list.innerHTML = '';
+  if (!workouts.length) {
+    list.innerHTML = '<p class="muted">No saved workouts yet.</p>';
+    return;
+  }
+  workouts.forEach((w, i) => {
+    const total = buildPhases(w.blocks).reduce((sum, p) => sum + p.sec, 0);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `<strong></strong><div class="meta"></div>
+      <div class="row">
+        <button class="primary" style="margin-top:0">Start</button>
+        <button class="ghost danger">Delete</button>
+      </div>`;
+    card.querySelector('strong').textContent = w.name;
+    card.querySelector('.meta').textContent = w.blocks.length + ' intervals · ' + fmt(total) + ' total';
+    card.querySelector('.primary').onclick = () => startRun(w.name, w.blocks);
+    card.querySelector('.danger').onclick = () => {
+      if (!confirm('Delete "' + w.name + '"?')) return;
+      workouts.splice(i, 1);
+      saveWorkouts();
+      renderSaved();
+    };
+    list.appendChild(card);
+  });
+}
+
+// ---------- Tab 3: calendar + log ----------
+let calMonth = new Date();
+calMonth.setDate(1);
+let selectedDate = null;
+
+$('prevMonth').onclick = () => { calMonth.setMonth(calMonth.getMonth() - 1); renderLog(); };
+$('nextMonth').onclick = () => { calMonth.setMonth(calMonth.getMonth() + 1); renderLog(); };
+
+function renderCalendar() {
+  const cal = $('cal');
+  cal.innerHTML = '';
+  $('monthTitle').textContent = calMonth.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+
+  ['S', 'M', 'T', 'W', 'T', 'F', 'S'].forEach(d => {
+    const el = document.createElement('div');
+    el.className = 'dow';
+    el.textContent = d;
+    cal.appendChild(el);
+  });
+
+  const year = calMonth.getFullYear();
+  const month = calMonth.getMonth();
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const doneDays = new Set(logEntries.map(e => dayKey(new Date(e.date))));
+
+  for (let i = 0; i < firstWeekday; i++) {
+    const blank = document.createElement('button');
+    blank.className = 'blank';
+    cal.appendChild(blank);
+  }
+
+  for (let d = 1; d <= daysInMonth; d++) {
+    const key = dayKey(new Date(year, month, d));
+    const b = document.createElement('button');
+    b.innerHTML = '<span></span>';
+    b.querySelector('span').textContent = d;
+    if (doneDays.has(key)) {
+      const fire = document.createElement('span');
+      fire.className = 'fire';
+      fire.textContent = '🔥';
+      b.appendChild(fire);
+    }
+    if (key === selectedDate) b.classList.add('sel');
+    b.onclick = () => {
+      selectedDate = selectedDate === key ? null : key;
+      renderLog();
+    };
+    cal.appendChild(b);
+  }
+}
+
+function renderLog() {
+  renderCalendar();
+  const list = $('logList');
+  list.innerHTML = '';
+  $('logTitle').textContent = selectedDate ? 'Workouts on ' + selectedDate : 'All workouts';
+
+  const entries = logEntries
+    .filter(e => !selectedDate || dayKey(new Date(e.date)) === selectedDate)
+    .slice()
+    .reverse();
+
+  if (!entries.length) {
+    list.innerHTML = '<p class="muted">No workouts logged here yet.</p>';
+    return;
+  }
+
+  entries.forEach(e => {
+    const d = new Date(e.date);
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = '<strong></strong><div class="meta"></div>';
+    card.querySelector('strong').textContent = e.name;
+    card.querySelector('.meta').textContent =
+      d.toLocaleDateString() + ' at ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+      ' · ' + e.exercises + ' exercises · ' + fmt(e.totalSec);
+    list.appendChild(card);
+  });
+}
+
+// ---------- Start ----------
+blockRow();
+renderSaved();
+
+// Lets the browser install and work offline as an app (needed for the Android package)
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+}
+</script>
+</body>
+</html>
